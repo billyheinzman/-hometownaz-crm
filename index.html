@@ -35384,5 +35384,686 @@ window.taskPassNov15=run;
 })();
 </script>
 
+<!-- ================================================================
+     CLOSING COORDINATOR  (added Nov 26 2026)
+     A transaction-coordinator view for every deal under contract:
+     milestone chain, per-milestone task checklists, who we are waiting
+     on, activity log, documents, money and a client-view preview.
+
+     Self-contained: paste this whole block right before </body>.
+     Data lives on the existing transaction record as  t.tc = {...}
+     and saves through the existing DB.set('htaz_tx',[t]), so it syncs
+     to Supabase like everything else. Milestone status is SHARED with
+     the deal drawer (t.milestones), so ticking a step in either place
+     shows in both.
+================================================================ -->
+<style>
+  .tc-wrap{--tc-green:#2f9e5b;--tc-green-soft:#e8f6ee;--tc-dot:#c9ced6}
+  .tc-list{display:grid;gap:14px}
+  .tc-sum{display:flex;gap:12px;flex-wrap:wrap;margin:4px 0 18px}
+  .tc-sum .s{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:150px}
+  .tc-sum .s b{display:block;font-size:24px;color:var(--navy);font-weight:700}
+  .tc-sum .s span{font-size:12px;color:var(--ink-soft)}
+  .tc-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;cursor:pointer;
+    display:grid;grid-template-columns:1fr auto;gap:10px;transition:box-shadow .15s,border-color .15s}
+  .tc-card:hover{box-shadow:var(--shadow);border-color:var(--gold-soft)}
+  .tc-card h3{margin:0;font-size:17px;color:var(--navy)}
+  .tc-sub{font-size:12.5px;color:var(--ink-soft);margin-top:3px}
+  .tc-pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--ink-soft);background:var(--sand);margin-left:8px;vertical-align:middle}
+  .tc-pill.sell{color:#2f6f9e;border-color:#cfe0ee;background:#f1f7fc}
+  .tc-pill.buy{color:#7a5bbf;border-color:#e0d7f3;background:#f7f3fd}
+  .tc-risk{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600}
+  .tc-risk i{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .tc-risk.ok i{background:var(--tc-green)} .tc-risk.ok{color:#23794a}
+  .tc-risk.caution i{background:var(--amber)} .tc-risk.caution{color:#a76a10}
+  .tc-risk.risk i{background:var(--red)} .tc-risk.risk{color:var(--red)}
+  .tc-bar{height:6px;background:var(--line-soft);border-radius:4px;overflow:hidden;margin-top:10px}
+  .tc-bar span{display:block;height:100%;background:var(--tc-green)}
+  .tc-right{text-align:right;font-size:12.5px;color:var(--ink-soft)}
+  .tc-right b{display:block;font-size:20px;color:var(--navy)}
+  .tc-flags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .tc-flag{font-size:11.5px;padding:2px 8px;border-radius:6px;background:#fdf1e3;color:#9a5d0c}
+  .tc-flag.red{background:#fbe9e6;color:var(--red)}
+  .tc-flag.grey{background:var(--line-soft);color:var(--ink-soft)}
+
+  /* detail */
+  .tc-back{font-size:13px;color:var(--ink-soft);cursor:pointer;display:inline-block;margin-bottom:8px}
+  .tc-back:hover{color:var(--navy)}
+  .tc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+  .tc-head h1{margin:0;font-size:26px;color:var(--navy)}
+  .tc-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .tc-actions select{border:1px solid var(--line);border-radius:9px;padding:7px 10px;background:var(--card);font:inherit;font-size:13px;width:auto!important;max-width:240px}
+  .tc-catch{background:#fdf6e8;border:1px solid #f0dcb0;border-radius:12px;padding:12px 16px;margin-bottom:14px;font-size:13.5px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .tc-catch div{flex:1;min-width:240px}
+  .tc-facts{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:18px 0 6px;padding:14px 0;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
+  .tc-facts .k{font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--ink-faint);font-weight:700}
+  .tc-facts .v{font-size:14.5px;color:var(--ink);font-weight:600;margin-top:3px}
+  .tc-facts .v em{font-style:normal;font-weight:400;color:var(--ink-faint);font-size:13px}
+  @media(max-width:800px){.tc-facts{grid-template-columns:repeat(2,1fr)}}
+
+  .tc-chain{display:flex;align-items:flex-start;margin:22px 0 8px;overflow-x:auto;padding-bottom:6px}
+  .tc-ms{flex:1;min-width:92px;position:relative;text-align:center;cursor:pointer}
+  .tc-ms::before{content:"";position:absolute;top:13px;left:-50%;width:100%;height:2px;background:var(--tc-dot)}
+  .tc-ms:first-child::before{display:none}
+  .tc-ms.done::before,.tc-ms.now::before{background:var(--tc-green)}
+  .tc-ms .c{width:28px;height:28px;border-radius:50%;margin:0 auto;position:relative;z-index:1;background:var(--card);
+    border:2px dotted var(--tc-dot);display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;font-weight:700}
+  .tc-ms.done .c{background:var(--tc-green);border:2px solid var(--tc-green)}
+  .tc-ms.now .c{border:3px solid var(--tc-green)}
+  .tc-ms.na .c{border:2px solid var(--tc-dot);background:var(--line-soft);color:var(--ink-faint)}
+  .tc-ms .l{font-size:12px;color:var(--ink-soft);margin-top:7px;line-height:1.25;padding:0 4px}
+  .tc-ms.now .l{color:var(--ink);font-weight:700}
+  .tc-ms.na .l{text-decoration:line-through;color:var(--ink-faint)}
+  .tc-ms .d{font-size:11px;color:var(--ink-faint);margin-top:2px}
+  .tc-ms .d.late{color:var(--red);font-weight:600}
+
+  .tc-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:18px 0 16px;overflow-x:auto}
+  .tc-tabs button{background:none;border:0;padding:10px 14px;font:inherit;font-size:14px;color:var(--ink-soft);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+  .tc-tabs button.on{color:var(--navy);font-weight:700;border-bottom-color:var(--navy)}
+  .tc-tabs .n{font-size:11px;color:var(--ink-faint);margin-left:4px}
+  .tc-cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+  @media(max-width:980px){.tc-cols{grid-template-columns:1fr}}
+
+  .tc-box{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:14px;overflow:hidden}
+  .tc-box.now{border-color:#bfe3cd;box-shadow:0 0 0 3px var(--tc-green-soft)}
+  .tc-bh{display:flex;align-items:center;gap:10px;padding:13px 16px;cursor:pointer}
+  .tc-bh h4{margin:0;font-size:14.5px;color:var(--navy)}
+  .tc-bh .meta{font-size:12px;color:var(--ink-faint)}
+  .tc-bh .sp{flex:1}
+  .tc-bh .mini{height:5px;width:90px;background:var(--line-soft);border-radius:3px;overflow:hidden}
+  .tc-bh .mini span{display:block;height:100%;background:var(--tc-green)}
+  .tc-ic{width:18px;height:18px;border-radius:50%;border:2px solid var(--tc-dot);flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:#fff;cursor:pointer;background:var(--card)}
+  .tc-ic.on{background:var(--tc-green);border-color:var(--tc-green)}
+  .tc-ic.now{border-color:var(--tc-green)}
+  .tc-ic.na{background:var(--line-soft);color:var(--ink-faint)}
+  .tc-bb{padding:0 16px 10px;border-top:1px solid var(--line-soft)}
+  .tc-desc{font-size:12.5px;color:var(--ink-soft);padding:10px 0 4px}
+  .tc-task{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:11px 0;border-bottom:1px solid var(--line-soft);align-items:start}
+  .tc-task:last-of-type{border-bottom:0}
+  .tc-task .t{font-size:14px;color:var(--ink)}
+  .tc-task.done .t{color:var(--ink-faint);text-decoration:line-through}
+  .tc-chip{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:6px;margin-left:6px;background:#eef2f8;color:#3c5579;vertical-align:1px}
+  .tc-chip.you{background:#fdf3dc;color:#8a6212}
+  .tc-chip.client{background:#eaf3fb;color:#2f6f9e}
+  .tc-chip.ext{background:#f3eefb;color:#6b4fae}
+  .tc-chip.blocked{background:#fbe9e6;color:var(--red)}
+  .tc-tsub{font-size:12px;color:var(--ink-faint);margin-top:4px;display:flex;gap:12px;flex-wrap:wrap}
+  .tc-tsub a,.tc-link{color:var(--ink-soft);cursor:pointer;text-decoration:none}
+  .tc-tsub a:hover,.tc-link:hover{color:var(--navy);text-decoration:underline}
+  .tc-block{font-size:12.5px;color:var(--red);margin-top:5px}
+  .tc-det{font-size:12.5px;color:var(--ink-soft);background:var(--sand);border-radius:8px;padding:8px 10px;margin-top:6px;white-space:pre-wrap}
+  .tc-when{text-align:right;font-size:12px;color:var(--ink-faint);white-space:nowrap}
+  .tc-when input{border:1px solid transparent;background:transparent;font:inherit;font-size:12px;color:var(--ink-soft);padding:2px 4px;border-radius:6px;width:128px}
+  .tc-when input:hover,.tc-when input:focus{border-color:var(--line);background:var(--card)}
+  .tc-when .late{color:var(--red);font-weight:600}
+  .tc-vis{font-size:11px;color:var(--ink-faint);margin-top:3px}
+  .tc-add{display:flex;gap:8px;flex-wrap:wrap;padding:10px 0 4px}
+  .tc-add input,.tc-add select,.tc-in{border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;font-size:13px;background:var(--card)}
+  .tc-add input[type=text]{flex:1;min-width:200px}
+  .tc-addbtn{font-size:13px;color:var(--ink-soft);cursor:pointer;padding:8px 0;display:inline-block}
+  .tc-addbtn:hover{color:var(--navy)}
+
+  .tc-side h5{margin:0;padding:12px 16px;font-size:13.5px;color:var(--navy);border-bottom:1px solid var(--line-soft)}
+  .tc-row{display:flex;gap:10px;padding:11px 16px;border-bottom:1px solid var(--line-soft);font-size:13px;align-items:flex-start}
+  .tc-row:last-child{border-bottom:0}
+  .tc-row .x{flex:1;min-width:0}
+  .tc-row .x b{color:var(--ink);font-weight:600}
+  .tc-row .x div{color:var(--ink-faint);font-size:12px;margin-top:2px}
+  .tc-empty{padding:16px;font-size:13px;color:var(--ink-faint)}
+  .tc-mini-btn{font-size:12px;border:1px solid var(--line);background:var(--card);border-radius:7px;padding:4px 9px;cursor:pointer;white-space:nowrap}
+  .tc-mini-btn:hover{border-color:var(--navy);color:var(--navy)}
+  .tc-log{font-size:13px}
+  .tc-log .tc-row .when{width:120px;flex-shrink:0;color:var(--ink-faint);font-size:12px}
+  .tc-money{display:grid;grid-template-columns:1fr 160px;gap:0;max-width:620px}
+  .tc-money div{padding:9px 14px;border-bottom:1px solid var(--line-soft);font-size:14px}
+  .tc-money div:nth-child(even){text-align:right;white-space:nowrap}
+  .tc-money input{width:110px;text-align:right}
+  .tc-money .tot{font-weight:700;color:var(--navy);font-size:16px;border-top:2px solid var(--navy)}
+  .tc-note{font-size:12px;color:var(--ink-faint);padding:10px 14px}
+  .tc-portal{max-width:640px;background:var(--sand);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+  .tc-portal h3{margin:0 0 4px;color:var(--navy)}
+  .tc-portal li{margin:6px 0;font-size:14px}
+</style>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- small helpers (fall back if the host file renames its own) ---------- */
+const E = s => (typeof esc==='function') ? esc(s) : String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const T = m => { try{ toast(m); }catch(e){ console.log(m); } };
+const today = () => { const d=new Date(); d.setHours(12,0,0,0); return d.toISOString().slice(0,10); };
+const add = (d,n) => { if(!d) return null; const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()+Number(n)); return x.toISOString().slice(0,10); };
+const du  = d => { if(!d) return null; const a=new Date(); a.setHours(0,0,0,0); return Math.round((new Date(d+'T00:00:00')-a)/86400000); };
+const fd  = d => d ? new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '';
+const money = n => (n==null||n==='' ||isNaN(n)) ? '' : '$'+Math.round(Number(n)).toLocaleString('en-US');
+const uid = () => 'tc'+Math.random().toString(36).slice(2,9);
+const who = () => { try{ return ME||'Billy'; }catch(e){ return 'Billy'; } };
+const allTx = () => { try{ return TX||[]; }catch(e){ return []; } };
+const isBuy = t => /buy/i.test(t.side||'');
+const isCash = t => (typeof isCashDeal==='function') ? isCashDeal(t) : /\bcash\b/i.test(t.notes||'');
+async function save(t){ try{ await DB.set('htaz_tx',[t]); }catch(e){ console.error(e); T('Save failed. Check your connection.'); } }
+
+/* ---------- milestones: same keys as the deal drawer (t.milestones) ---------- */
+const STEPS = (typeof MILESTONE_STEPS!=='undefined' && MILESTONE_STEPS.length) ? MILESTONE_STEPS : [
+  {key:'contract',label:'Contract accepted'},{key:'emd',label:'Earnest money / opening'},{key:'inspection',label:'Inspection'},
+  {key:'binsr',label:'Inspection response (BINSR)'},{key:'appraisal',label:'Appraisal'},{key:'loan',label:'Loan / financing'},
+  {key:'title',label:'Title commitment'},{key:'hoa',label:'HOA documents'},{key:'walkthrough',label:'Walkthrough'},{key:'coe',label:'Closing / COE'}];
+const SHORT = {contract:'Under contract',emd:'Earnest money',inspection:'Inspection',binsr:'BINSR',appraisal:'Appraisal',
+  loan:'Financing',title:'Title',hoa:'HOA docs',walkthrough:'Walkthrough',coe:'Closing'};
+const DESC = {
+  contract:'Executed contract out to every party and escrow opened.',
+  emd:'Earnest money deposited with escrow and receipt confirmed.',
+  inspection:'Buyer due diligence: inspections done inside the inspection period.',
+  binsr:'Resolve the inspection contingency: BINSR, seller response, agreed repairs.',
+  appraisal:'Lender appraisal ordered, access given, value comes in.',
+  loan:'Loan approval and loan status updates through to clear to close.',
+  title:'Title commitment reviewed: liens, trust and POA paperwork, payoffs.',
+  hoa:'HOA disclosure, transfer and rec center fees ordered and delivered.',
+  walkthrough:'Repairs done, home ready, final walkthrough completed.',
+  coe:'Sign, fund, record. Then keys, lockbox, sign and file wrap-up.'};
+
+function msName(t,k){ return (t.tc&&t.tc.msNames&&t.tc.msNames[k]) || SHORT[k] || k; }
+function msTarget(t,k){
+  const tc=t.tc||{}, o=t.overrides||{};
+  if(tc.msDates && tc.msDates[k]) return tc.msDates[k];
+  const a=t.acceptDate, c=o.coe||t.coeDate, ins=Number(t.inspDays||10);
+  const map={contract:a, emd:o.emd||add(a,1), inspection:o.inspEnd||add(a,ins), binsr:add(o.inspEnd||add(a,ins),5),
+    appraisal:o.appraisal||add(a,7), loan:o.loanContingency||add(a,21), title:add(a,10), hoa:add(a,10),
+    walkthrough:o.walkthrough||add(c,-2), coe:c};
+  return map[k]||null;
+}
+function msState(t,k){ const m=t.milestones||{}; return m[k]||'open'; }
+function nowKey(t){ const s=STEPS.find(s=>msState(t,s.key)==='open'); return s?s.key:null; }
+function ensureMs(t){
+  if(!t.milestones){
+    if(typeof seedMilestones==='function') t.milestones=seedMilestones(t);
+    else { t.milestones={}; STEPS.forEach(s=>t.milestones[s.key]='open'); }
+  }
+}
+
+/* ---------- playbook: Arizona AAR contract, our way of working ----------
+   [milestone, title, owner, visibility, anchor, offsetDays, details]
+   owner: Team | Client | External      anchor: a = acceptance, c = COE  */
+const SELL = [
+ ['contract','Send the executed contract to escrow, the buyer’s agent and the sellers','Team','internal','a',0,'Full package: contract, counters, addenda, SPDS, CLUE.'],
+ ['contract','Confirm escrow is open and get the file number','Team','internal','a',1,''],
+ ['contract','Update ARMLS to UCB / pending','Team','internal','a',1,''],
+ ['contract','Send the sellers our "what happens next" email','Team','client','a',1,''],
+ ['emd','Buyer deposits earnest money with escrow','External','internal','a',1,'Buyer’s side. Watch for the deposit.'],
+ ['emd','Confirm EMD receipt with escrow','Team','internal','a',3,''],
+ ['inspection','Set up inspection access and lockbox times','Team','internal','a',2,''],
+ ['inspection','Leave utilities on and pets secured for the inspection','Client','client','a',2,''],
+ ['inspection','Property check after the inspector leaves','Team','internal','a',4,'Lights off, doors locked, nothing left on.'],
+ ['binsr','Receive the BINSR from the buyer’s agent','External','internal','inspection',0,''],
+ ['binsr','Review the BINSR with the sellers','Team','client','inspection',1,''],
+ ['binsr','Deliver the seller’s response (5 day window)','Team','internal','inspection',5,''],
+ ['binsr','Schedule agreed repairs and collect receipts','Client','client','inspection',10,'Licensed contractors where required. Keep every receipt for the walkthrough.'],
+ ['appraisal','Lender orders the appraisal','External','internal','a',7,''],
+ ['appraisal','Give the appraiser access and our upgrades list and comps','Team','internal','a',9,''],
+ ['appraisal','Appraisal value received','External','internal','a',14,''],
+ ['loan','Loan status update from the buyer’s lender','External','internal','a',14,''],
+ ['loan','Loan approval / clear to close','External','internal','a',21,''],
+ ['title','Review the title commitment for liens, trust or POA issues','Team','internal','a',10,''],
+ ['title','Return title’s seller paperwork and payoff info','Client','client','a',10,'Trust certification or POA if the home is in a trust or someone is signing for the owner.'],
+ ['hoa','Order the HOA disclosure and transfer / rec center fee demand','Team','internal','a',3,''],
+ ['hoa','HOA documents delivered to the buyer','External','internal','a',10,''],
+ ['walkthrough','Move out and leave keys, remotes, manuals and warranties','Client','client','c',-3,''],
+ ['walkthrough','Confirm repairs are finished with receipts in hand','Team','internal','c',-4,''],
+ ['walkthrough','Schedule the final walkthrough','Team','internal','c',-5,''],
+ ['coe','Seller signing appointment with title','Client','client','c',-2,''],
+ ['coe','Confirm funding and recording','Team','internal','c',0,''],
+ ['coe','Pull the lockbox and sign post','Team','internal','c',1,''],
+ ['coe','Check commission disbursement and the closing statement','Team','internal','c',1,''],
+ ['coe','Upload every final document to the broker file','Team','internal','c',3,''],
+ ['coe','Thank you note and review request to the sellers','Team','internal','c',5,'']
+];
+const BUY = [
+ ['contract','Send the executed contract to escrow, the listing agent and the buyers','Team','internal','a',0,''],
+ ['contract','Confirm escrow is open and get the file number','Team','internal','a',1,''],
+ ['contract','Send the buyers our "what happens next" email and timeline','Team','client','a',1,''],
+ ['emd','Wire or deliver earnest money to escrow (call title to verify wiring instructions)','Client','client','a',1,'Never use wiring instructions from an email without calling title at a known number.'],
+ ['emd','Confirm EMD receipt with escrow','Team','internal','a',3,''],
+ ['inspection','Schedule the home inspection','Team','internal','a',2,''],
+ ['inspection','Order termite / sewer / roof inspections if needed','Team','internal','a',3,''],
+ ['inspection','Attend the inspection or review the report','Client','client','a',5,''],
+ ['binsr','Write and deliver the BINSR before the period ends','Team','internal','inspection',0,''],
+ ['binsr','Seller’s response received','External','internal','inspection',5,''],
+ ['binsr','Agree on repairs or credits and sign','Client','client','inspection',6,''],
+ ['appraisal','Lender orders the appraisal','External','internal','a',7,''],
+ ['appraisal','Appraisal value received','External','internal','a',14,''],
+ ['loan','Complete the loan application and send docs to the lender','Client','client','a',3,''],
+ ['loan','Loan status update from the lender','External','internal','a',14,''],
+ ['loan','Homeowner’s insurance binder to the lender','Client','client','a',14,''],
+ ['loan','Loan approval / clear to close','External','internal','a',21,''],
+ ['title','Review the title commitment','Team','internal','a',10,''],
+ ['hoa','HOA disclosure received and reviewed with the buyers','Team','client','a',10,''],
+ ['walkthrough','Set up utilities in the buyers’ names','Client','client','c',-5,''],
+ ['walkthrough','Schedule the final walkthrough','Team','internal','c',-4,''],
+ ['walkthrough','Final walkthrough with the buyers','Client','client','c',-2,''],
+ ['coe','Wire funds to close (verify instructions by phone)','Client','client','c',-2,''],
+ ['coe','Buyer signing appointment with title','Client','client','c',-2,''],
+ ['coe','Confirm funding and recording, hand over keys','Team','client','c',0,''],
+ ['coe','Check commission disbursement and the closing statement','Team','internal','c',1,''],
+ ['coe','Upload every final document to the broker file','Team','internal','c',3,''],
+ ['coe','Thank you note and review request to the buyers','Team','internal','c',5,'']
+];
+
+function seed(t){
+  ensureMs(t);
+  const book = isBuy(t) ? BUY : SELL;
+  const tasks=[];
+  book.forEach(([ms,title,owner,vis,anchor,off,det])=>{
+    let base = anchor==='a' ? t.acceptDate : anchor==='c' ? ((t.overrides&&t.overrides.coe)||t.coeDate) : msTarget(t,anchor);
+    const st=msState(t,ms);
+    tasks.push({id:uid(), ms, title, owner, vis, due:add(base,off), done: st==='done', doneAt: st==='done'?(t.acceptDate||today()):'', blocked:false, blockNote:'', det:det||''});
+  });
+  t.tc = {v:1, risk:'ok', tasks, log:[], msNames:{}, msDates:{}, msDoneAt:{}, money:{}};
+  log(t,'Coordinator started with the '+(isBuy(t)?'buyer':'seller')+' side playbook ('+tasks.length+' tasks)');
+}
+function log(t,what){ t.tc.log.unshift({at:new Date().toISOString(), by:who(), what}); if(t.tc.log.length>300) t.tc.log.length=300; }
+
+/* ---------- which deals count as "closings" ---------- */
+const OPEN_STAGES=['Under Contract','Pending','UCB','CCBS'];
+function inContract(t){ return OPEN_STAGES.includes(t.stage); }
+function closedRecently(t){ return t.stage==='Closed' && t.coeDate && du(t.coeDate)>=-45; }
+
+/* ---------- attention math (used by list, overview and the risk hint) ---------- */
+function openTasks(t){ return (t.tc?t.tc.tasks:[]).filter(x=>!x.done && msState(t,x.ms)!=='na'); }
+function isMine(x){ return x.owner==='Team' || x.owner===who(); }
+function attention(t){
+  const out=[];
+  STEPS.forEach(s=>{ if(msState(t,s.key)!=='open') return; const d=du(msTarget(t,s.key));
+    if(d!=null && d<0) out.push({kind:'ms', key:s.key, text:msName(t,s.key)+' is past its target date', when:msTarget(t,s.key), late:true}); });
+  openTasks(t).forEach(x=>{
+    if(x.blocked) out.push({kind:'task', id:x.id, text:x.title, sub:'Blocked: '+(x.blockNote||'no note'), when:x.due, late:true, blocked:true});
+    else if(isMine(x)){ const d=du(x.due); if(d!=null && d<=2) out.push({kind:'task', id:x.id, text:x.title, when:x.due, late:d<0}); }
+  });
+  return out.sort((a,b)=>(a.when||'9').localeCompare(b.when||'9'));
+}
+function waiting(t){ return openTasks(t).filter(x=>!isMine(x) && !x.blocked).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9')); }
+function autoRisk(t){
+  const att=attention(t); const late=att.filter(a=>a.late).length, blocked=att.filter(a=>a.blocked).length;
+  if(blocked || late>=3) return 'risk';
+  if(late) return 'caution';
+  return 'ok';
+}
+const RISK_LABEL={ok:'On track',caution:'Caution',risk:'At risk'};
+
+/* ---------- view shell ---------- */
+let CUR=null, TAB='overview', OPEN={};   // OPEN = expanded milestone boxes on the Tasks tab
+function ensureView(){
+  if(document.getElementById('view-closings')) return;
+  const host=document.getElementById('view-tx'); if(!host) return;
+  const sec=document.createElement('section'); sec.className='view'; sec.id='view-closings';
+  sec.innerHTML='<div class="tc-wrap" id="tcRoot"></div>';
+  host.parentNode.insertBefore(sec, host.nextSibling);
+  // nav entry under My Work, right after Transactions
+  const txBtn=document.querySelector('#nav button[data-view="tx"]');
+  if(txBtn && !document.querySelector('#nav button[data-view="closings"]')){
+    const b=document.createElement('button'); b.setAttribute('data-view','closings'); b.setAttribute('role','menuitem');
+    b.innerHTML='<span class="ico" data-ico="task"></span><span class="navmenu-txt"><b>Closing Coordinator</b><i>Milestones, tasks and who we’re waiting on</i></span>';
+    txBtn.parentNode.insertBefore(b, txBtn.nextSibling);
+    try{ const ic=b.querySelector('.ico'); if(typeof icon==='function') ic.innerHTML=icon('task'); }catch(e){}
+  }
+}
+function render(){
+  ensureView(); const root=document.getElementById('tcRoot'); if(!root) return;
+  const t = CUR && allTx().find(x=>x.id===CUR);
+  root.innerHTML = t ? detail(t) : list();
+}
+window.tcRender=render;
+
+/* ---------- list ---------- */
+let FILTER='open';
+function list(){
+  let rows=allTx().filter(t=> FILTER==='open'?inContract(t) : FILTER==='closed'?closedRecently(t) : (inContract(t)||closedRecently(t)));
+  rows.sort((a,b)=>(a.coeDate||'9').localeCompare(b.coeDate||'9'));
+  const live=allTx().filter(inContract);
+  const attnAll=live.reduce((n,t)=>n+(t.tc?attention(t).length:0),0);
+  const waitAll=live.reduce((n,t)=>n+(t.tc?waiting(t).length:0),0);
+  const soon=live.filter(t=>{const d=du(t.coeDate); return d!=null&&d>=0&&d<=14;}).length;
+  const cards=rows.map(t=>{
+    const started=!!t.tc; ensureMs(t);
+    const app=STEPS.filter(s=>msState(t,s.key)!=='na'), done=app.filter(s=>msState(t,s.key)==='done').length;
+    const pct=app.length?Math.round(done/app.length*100):0;
+    const nk=nowKey(t); const d=du(t.coeDate);
+    const r=started?(t.tc.risk||'ok'):null;
+    const att=started?attention(t):[], wt=started?waiting(t):[];
+    return `<div class="tc-card" onclick="tcOpen('${t.id}')">
+      <div>
+        <h3>${E(t.addr)}<span class="tc-pill ${isBuy(t)?'buy':'sell'}">${isBuy(t)?'Buy side':'Sell side'}</span></h3>
+        <div class="tc-sub">${E(t.client||'')}${t.client?' · ':''}${E(t.stage||'')}${nk?' · Now: <b>'+E(msName(t,nk))+'</b>':' · All milestones done'}</div>
+        <div class="tc-bar"><span style="width:${pct}%"></span></div>
+        <div class="tc-flags">
+          ${!started?'<span class="tc-flag grey">Coordinator not started</span>':''}
+          ${att.length?`<span class="tc-flag ${att.some(a=>a.late)?'red':''}">${att.length} need${att.length===1?'s':''} attention</span>`:''}
+          ${wt.length?`<span class="tc-flag grey">Waiting on others: ${wt.length}</span>`:''}
+          ${!t.coeDate?'<span class="tc-flag">No COE date</span>':''}${t.coeDate&&du(t.coeDate)<0&&t.stage!=='Closed'?'<span class="tc-flag red">Still marked '+E(t.stage)+'. Mark closed?</span>':''}
+        </div>
+      </div>
+      <div class="tc-right">
+        ${t.coeDate?`<b style="${d<0&&t.stage!=='Closed'?'color:var(--red)':''}">${d<0?(t.stage==='Closed'?'Closed':'COE passed'):d===0?'Today':d+'d'}</b>${d>=0?'to COE':''}<div>${fd(t.coeDate)}</div>`:'<b>No date</b>'}
+        ${r?`<div class="tc-risk ${r}" style="margin-top:8px"><i></i>${RISK_LABEL[r]}</div>`:''}
+      </div></div>`;
+  }).join('');
+  return `<div class="page-head"><div><div class="eyebrow">Transaction coordinator</div><h1>Closings</h1>
+      <p>Every deal under contract, soonest closing first. Milestones, checklists and who we’re waiting on.</p></div></div>
+    <div class="tc-sum">
+      <div class="s"><b>${live.length}</b><span>Under contract</span></div>
+      <div class="s"><b>${soon}</b><span>Closing in 14 days</span></div>
+      <div class="s"><b style="color:${attnAll?'var(--red)':'var(--navy)'}">${attnAll}</b><span>Need your attention</span></div>
+      <div class="s"><b>${waitAll}</b><span>Waiting on others</span></div>
+    </div>
+    <div class="toolbar"><div class="seg" id="tcFilter">
+      <button class="${FILTER==='open'?'on':''}" onclick="tcFilter('open')">Under contract</button>
+      <button class="${FILTER==='closed'?'on':''}" onclick="tcFilter('closed')">Closed (45 days)</button>
+      <button class="${FILTER==='all'?'on':''}" onclick="tcFilter('all')">Both</button></div></div>
+    <div class="tc-list">${cards||'<div class="tc-empty">No deals here. A deal shows up once its stage is Under Contract or Pending in Transactions.</div>'}</div>`;
+}
+window.tcFilter=f=>{ FILTER=f; render(); };
+window.tcOpen=async id=>{
+  const t=allTx().find(x=>x.id===id); if(!t) return;
+  if(!t.tc){ seed(t); await save(t); }
+  CUR=id; TAB='overview'; OPEN={}; const nk=nowKey(t); if(nk) OPEN[nk]=true;
+  if(document.getElementById('view-closings') && !document.getElementById('view-closings').classList.contains('active')){
+    try{ gotoView('closings'); }catch(e){}
+  }
+  render(); window.scrollTo({top:0});
+};
+window.tcBack=()=>{ CUR=null; render(); };
+
+/* ---------- detail ---------- */
+function party(t,re){ const p=(t.parties||[]).find(p=>re.test(p.role||'')); return p?p.name+(p.co?' ('+p.co+')':''):''; }
+function detail(t){
+  ensureMs(t); const tc=t.tc; const nk=nowKey(t);
+  const d=du((t.overrides&&t.overrides.coe)||t.coeDate);
+  const other = isBuy(t) ? (party(t,/listing agent/i)||party(t,/^seller/i)) : (party(t,/co-?op|buyer.?s agent/i)||party(t,/^buyer/i));
+  const chain = STEPS.map(s=>{
+    const st=msState(t,s.key), cls = st==='done'?'done':st==='na'?'na':(s.key===nk?'now':'');
+    const tgt=msTarget(t,s.key), late = st==='open' && du(tgt)!=null && du(tgt)<0;
+    const dt = st==='done' ? (tc.msDoneAt[s.key]?fd(tc.msDoneAt[s.key]):'Done') : st==='na' ? 'Waived' : s.key===nk ? (late?'Late · '+fd(tgt):'Now'+(tgt?' · '+fd(tgt):'')) : fd(tgt);
+    return `<div class="tc-ms ${cls}" onclick="tcGoMs('${s.key}')" title="${E(DESC[s.key]||'')}"><div class="c">${st==='done'?'✓':st==='na'?'–':''}</div>
+      <div class="l">${E(msName(t,s.key))}</div><div class="d ${late?'late':''}">${dt}</div></div>`;
+  }).join('');
+  const nOpen=openTasks(t).length, nDocs=(t.docs||[]).length;
+  const tabs=[['overview','Overview'],['tasks','Tasks',nOpen],['activity','Activity'],['docs','Documents',nDocs],['money','Money'],['portal','Client view']]
+    .map(([k,l,n])=>`<button class="${TAB===k?'on':''}" onclick="tcTab('${k}')">${l}${n?`<span class="n">${n}</span>`:''}</button>`).join('');
+  const ar=autoRisk(t);
+  const body = TAB==='tasks'?tasksTab(t) : TAB==='activity'?activityTab(t) : TAB==='docs'?docsTab(t) : TAB==='money'?moneyTab(t) : TAB==='portal'?portalTab(t) : overviewTab(t);
+  return `<span class="tc-back" onclick="tcBack()">← Closings</span>
+    <div class="tc-head"><div>
+        <h1>${E(t.addr)}<span class="tc-pill ${isBuy(t)?'buy':'sell'}">${isBuy(t)?'Buy side':'Sell side'}</span></h1>
+        <div class="tc-sub">${E(t.city||'')}${isCash(t)?' · Cash':''}${t.mls?' · MLS '+E(t.mls):''}</div></div>
+      <div class="tc-actions">
+        <span class="tc-risk ${tc.risk||'ok'}"><i></i></span>
+        <select onchange="tcRisk('${t.id}',this.value)">${['ok','caution','risk'].map(k=>`<option value="${k}" ${tc.risk===k?'selected':''}>${RISK_LABEL[k]}</option>`).join('')}</select>
+        ${ar!==(tc.risk||'ok')?`<span class="tc-link" style="font-size:12px" onclick="tcRisk('${t.id}','${ar}')">Suggest: ${RISK_LABEL[ar]}</span>`:''}
+        <select onchange="tcAction('${t.id}',this.value);this.selectedIndex=0">
+          <option>Actions</option><option value="drawer">Open the full deal file</option><option value="edit">Edit deal dates and price</option>
+          <option value="closed">Mark as closed</option><option value="fell">Mark as fell through</option><option value="reseed">Restart the checklist from the playbook</option></select>
+      </div></div>
+    <div class="tc-facts">
+      <div><div class="k">Price</div><div class="v">${money(t.price)||'Not set'} ${isCash(t)?'<em>cash</em>':''}</div></div>
+      <div><div class="k">${isBuy(t)?'Buyers':'Sellers'}</div><div class="v">${E(t.client||'Not set')} <em>our clients</em></div></div>
+      <div><div class="k">Other side</div><div class="v">${E(other||'Not added yet')}</div></div>
+      <div><div class="k">Closing</div><div class="v">${t.coeDate?fd((t.overrides&&t.overrides.coe)||t.coeDate):'Not set'} <em>${d==null?'':d<0?'closed':d===0?'today':'in '+d+' days'}</em></div></div>
+    </div>
+    <div class="tc-chain">${chain}</div>
+    <div class="tc-tabs">${tabs}</div>${body}`;
+}
+window.tcTab=k=>{ TAB=k; render(); };
+window.tcGoMs=k=>{ TAB='tasks'; OPEN={}; OPEN[k]=true; render();
+  setTimeout(()=>{ const el=document.getElementById('tcms-'+k); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); },30); };
+
+/* ---------- overview ---------- */
+function overviewTab(t){
+  const att=attention(t), wt=waiting(t);
+  const aRows=att.map(a=>`<div class="tc-row"><div class="x"><b>${E(a.text)}</b>
+      <div>${a.sub?E(a.sub)+' · ':''}${a.when?(a.late?'<span style="color:var(--red)">was due '+fd(a.when)+'</span>':'due '+fd(a.when)):''}</div></div>
+      ${a.kind==='ms'?`<button class="tc-mini-btn" onclick="tcMs('${t.id}','${a.key}','done')">Mark done</button>`
+                     :`<button class="tc-mini-btn" onclick="tcDone('${t.id}','${a.id}')">Mark done</button>`}</div>`).join('');
+  const wRows=wt.map(x=>`<div class="tc-row"><div class="x"><b>${E(x.title)}</b>
+      <div>${x.owner==='Client'?'Client':'Other party'} · ${E(msName(t,x.ms))}${x.due?' · due '+fd(x.due):''}</div></div>
+      <button class="tc-mini-btn" onclick="tcDone('${t.id}','${x.id}')">Got it</button></div>`).join('');
+  let partiesHtml='';
+  try{ if(typeof window.partiesPanel==='function') partiesHtml=window.partiesPanel(t.id); }catch(e){}
+  if(!partiesHtml){
+    partiesHtml='<div class="tc-box tc-side"><h5>Parties</h5>'+((t.parties||[]).map(p=>`<div class="tc-row"><div class="x"><b>${E(p.name)}</b><div>${E(p.role)}${p.co?' · '+E(p.co):''}</div></div></div>`).join('')||'<div class="tc-empty">No parties yet.</div>')+'</div>';
+  }
+  const past=pastItems(t);
+  const catchup = (past.tasks+past.ms && !t.tc.caughtUp) ? `<div class="tc-catch"><div><b>This deal was already under way when the coordinator started.</b> ${past.tasks} task${past.tasks===1?'':'s'} and ${past.ms} milestone${past.ms===1?'':'s'} are dated before today. If they’re already handled, tick them off in one go. Anything still open can be reopened on the Tasks tab.</div>
+      <button class="btn gold sm" onclick="tcCatchUp('${t.id}')">Mark everything before today done</button>
+      <span class="tc-link" style="font-size:12.5px" onclick="tcCatchUp('${t.id}',true)">I’ll go through them</span></div>` : '';
+  return catchup+`<div class="tc-cols"><div>
+      <div class="tc-box tc-side"><h5>Needs your attention</h5>${aRows||'<div class="tc-empty">Nothing late or due in the next two days. Nice.</div>'}</div>
+      <div class="tc-box tc-side"><h5>Waiting on others</h5>${wRows||'<div class="tc-empty">Nobody owes us anything right now, so the next step is ours.</div>'}</div>
+    </div><div>${partiesHtml}</div></div>`;
+}
+
+function pastItems(t){ const tk=t.tc.tasks.filter(x=>!x.done&&x.due&&du(x.due)<0&&msState(t,x.ms)==='open').length;
+  const ms=STEPS.filter(s=>msState(t,s.key)==='open'&&du(msTarget(t,s.key))!=null&&du(msTarget(t,s.key))<0).length; return {tasks:tk, ms}; }
+window.tcCatchUp=async(id,dismiss)=>{ const t=getT(id); if(!t) return; t.tc.caughtUp=true;
+  if(dismiss){ await commit(t,''); return; }
+  let n=0; t.tc.tasks.forEach(x=>{ if(!x.done&&x.due&&du(x.due)<0&&msState(t,x.ms)==='open'){ x.done=true; x.doneAt=x.due; n++; } });
+  STEPS.forEach(s=>{ if(msState(t,s.key)!=='open') return; const tg=msTarget(t,s.key); const left=t.tc.tasks.filter(x=>x.ms===s.key&&!x.done).length;
+    if(du(tg)!=null&&du(tg)<0&&!left){ t.milestones[s.key]='done'; t.tc.msDoneAt[s.key]=tg; } });
+  const nk=nowKey(t); OPEN={}; if(nk) OPEN[nk]=true;
+  await commit(t,'Caught up: '+n+' past-dated tasks marked done'); T('Caught up. Now: '+(nk?msName(t,nk):'all done')); };
+
+/* ---------- tasks ---------- */
+function ownerChip(x){
+  if(x.owner==='Client') return '<span class="tc-chip client">Client</span>';
+  if(x.owner==='External') return '<span class="tc-chip ext">Other party</span>';
+  const you = x.owner===who();
+  return `<span class="tc-chip ${you?'you':''}">${you?'You':E(x.owner==='Team'?'Team':x.owner)}</span>`;
+}
+function tasksTab(t){
+  const tc=t.tc, nk=nowKey(t);
+  return STEPS.map(s=>{
+    const st=msState(t,s.key), tasks=tc.tasks.filter(x=>x.ms===s.key);
+    const dn=tasks.filter(x=>x.done).length, open=OPEN[s.key]!=null?OPEN[s.key]:(s.key===nk);
+    const pct=tasks.length?Math.round(dn/tasks.length*100):0;
+    const meta = st==='done' ? `${tasks.length} task${tasks.length===1?'':'s'} · completed ${tc.msDoneAt[s.key]?fd(tc.msDoneAt[s.key]):''}`
+               : st==='na' ? 'Waived for this deal' : `${dn} of ${tasks.length} complete${msTarget(t,s.key)?' · target '+fd(msTarget(t,s.key)):''}`;
+    const rows = !open ? '' : `<div class="tc-bb">
+      <div class="tc-desc">${E(DESC[s.key]||'')}</div>
+      ${tasks.map(x=>taskRow(t,x)).join('')||'<div class="tc-empty" style="padding:8px 0">No tasks under this milestone.</div>'}
+      <div id="tcadd-${s.key}"><span class="tc-addbtn" onclick="tcAddForm('${t.id}','${s.key}')">+ Add task</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 0 4px;border-top:1px solid var(--line-soft);margin-top:6px">
+        ${st!=='done'?`<button class="tc-mini-btn" onclick="tcMs('${t.id}','${s.key}','done')">Complete milestone</button>`:`<button class="tc-mini-btn" onclick="tcMs('${t.id}','${s.key}','open')">Reopen</button>`}
+        ${st!=='na'?`<button class="tc-mini-btn" onclick="tcMs('${t.id}','${s.key}','na')">Waive (doesn’t apply)</button>`:''}
+        <button class="tc-mini-btn" onclick="tcRename('${t.id}','${s.key}')">Rename</button>
+        <label class="tc-mini-btn" style="display:inline-flex;gap:6px;align-items:center">Target <input type="date" class="tc-in" style="padding:1px 4px;font-size:12px" value="${msTarget(t,s.key)||''}" onchange="tcMsDate('${t.id}','${s.key}',this.value)"></label>
+      </div></div>`;
+    return `<div class="tc-box ${s.key===nk?'now':''}" id="tcms-${s.key}">
+      <div class="tc-bh" onclick="tcToggle('${s.key}')">
+        <span class="tc-ic ${st==='done'?'on':st==='na'?'na':s.key===nk?'now':''}">${st==='done'?'✓':st==='na'?'–':''}</span>
+        <h4>${E(msName(t,s.key))}</h4><span class="meta">${meta}</span><span class="sp"></span>
+        ${st==='open'&&tasks.length?`<span class="mini"><span style="width:${pct}%"></span></span>`:''}
+        <span class="meta">${open?'▴':'▾'}</span></div>${rows}</div>`;
+  }).join('');
+}
+function taskRow(t,x){
+  const d=du(x.due), late=!x.done&&d!=null&&d<0;
+  return `<div class="tc-task ${x.done?'done':''}">
+    <span class="tc-ic ${x.done?'on':''}" onclick="tcDone('${t.id}','${x.id}')">${x.done?'✓':''}</span>
+    <div><div class="t">${E(x.title)}${ownerChip(x)}${x.blocked?'<span class="tc-chip blocked">Blocked</span>':''}</div>
+      ${x.blocked&&x.blockNote?`<div class="tc-block">${E(x.blockNote)}</div>`:''}
+      <div class="tc-tsub">
+        <a onclick="tcOwner('${t.id}','${x.id}')">Assign</a>
+        <a onclick="tcVis('${t.id}','${x.id}')">${x.vis==='client'?'Make internal':'Show to client'}</a>
+        ${!x.done?`<a onclick="tcBlock('${t.id}','${x.id}')">${x.blocked?'Unblock':'Flag blocked'}</a>`:''}
+        <a onclick="tcDetail('${t.id}','${x.id}')">${x.det?'Edit details':'Add details'}</a>
+        <a onclick="tcDel('${t.id}','${x.id}')">Delete</a></div>
+      ${x.det?`<div class="tc-det">${E(x.det)}</div>`:''}</div>
+    <div class="tc-when">${x.done&&x.doneAt?'Done '+fd(x.doneAt):`<input type="date" value="${x.due||''}" class="${late?'late':''}" onchange="tcDue('${t.id}','${x.id}',this.value)">`}
+      <div class="tc-vis">${x.vis==='client'?'Client visible':'Internal only'}</div></div></div>`;
+}
+window.tcToggle=k=>{ const t=allTx().find(x=>x.id===CUR); const nk=t?nowKey(t):null; const cur=OPEN[k]!=null?OPEN[k]:(k===nk); OPEN[k]=!cur; render(); };
+
+/* ---------- task + milestone mutations ---------- */
+function getT(id){ return allTx().find(x=>x.id===id); }
+function getX(t,xid){ return t.tc.tasks.find(x=>x.id===xid); }
+async function commit(t,msg){ if(msg) log(t,msg); render(); await save(t); try{ if(typeof renderTx==='function') renderTx(); }catch(e){} }
+
+window.tcDone=async(id,xid)=>{
+  const t=getT(id), x=t&&getX(t,xid); if(!x) return;
+  x.done=!x.done; x.doneAt=x.done?today():''; if(x.done){ x.blocked=false; }
+  let msg=(x.done?'Completed: ':'Reopened: ')+x.title;
+  // milestone opens the next one automatically once its last task is done
+  if(x.done && msState(t,x.ms)==='open' && x.ms===nowKey(t)){
+    const rest=t.tc.tasks.filter(y=>y.ms===x.ms && !y.done);
+    if(!rest.length){ t.milestones[x.ms]='done'; t.tc.msDoneAt[x.ms]=today(); msg+=' · '+msName(t,x.ms)+' complete';
+      const nk=nowKey(t); OPEN={}; if(nk) OPEN[nk]=true; T(msName(t,x.ms)+' complete'+(nk?'. Now: '+msName(t,nk):'')); }
+  }
+  await commit(t,msg);
+};
+window.tcMs=async(id,k,state)=>{
+  const t=getT(id); if(!t) return; ensureMs(t);
+  t.milestones[k]=state;
+  if(state==='done'){ t.tc.msDoneAt[k]=today(); t.tc.tasks.filter(x=>x.ms===k&&!x.done).forEach(x=>{ x.done=true; x.doneAt=today(); x.blocked=false; }); }
+  else delete t.tc.msDoneAt[k];
+  const nk=nowKey(t); OPEN={}; if(nk) OPEN[nk]=true;
+  await commit(t, msName(t,k)+(state==='done'?' marked complete':state==='na'?' waived':' reopened'));
+};
+window.tcMsDate=async(id,k,v)=>{ const t=getT(id); if(!t) return; const old=msTarget(t,k); t.tc.msDates[k]=v||undefined; if(!v) delete t.tc.msDates[k];
+  await commit(t,`${msName(t,k)} target moved ${old?fd(old):'(none)'} → ${v?fd(v):'(none)'}`); };
+window.tcRename=async(id,k)=>{ const t=getT(id); if(!t) return; const v=prompt('Name this milestone (this deal only):',msName(t,k)); if(v==null) return;
+  if(v.trim()) t.tc.msNames[k]=v.trim(); else delete t.tc.msNames[k]; await commit(t,'Renamed milestone '+k+' to '+msName(t,k)); };
+window.tcDue=async(id,xid,v)=>{ const t=getT(id), x=t&&getX(t,xid); if(!x) return; const old=x.due; x.due=v||null;
+  await commit(t,`Moved "${x.title}" ${old?fd(old):'(no date)'} → ${v?fd(v):'(no date)'}`); };
+window.tcOwner=async(id,xid)=>{ const t=getT(id), x=t&&getX(t,xid); if(!x) return;
+  const opts=['Team','Billy','Lona','Client','External']; const i=opts.indexOf(x.owner); x.owner=opts[(i+1)%opts.length];
+  await commit(t,`"${x.title}" assigned to ${x.owner==='External'?'other party':x.owner}`); };
+window.tcVis=async(id,xid)=>{ const t=getT(id), x=t&&getX(t,xid); if(!x) return; x.vis=x.vis==='client'?'internal':'client';
+  await commit(t,`"${x.title}" is now ${x.vis==='client'?'client visible':'internal only'}`); };
+window.tcBlock=async(id,xid)=>{ const t=getT(id), x=t&&getX(t,xid); if(!x) return;
+  if(x.blocked){ x.blocked=false; await commit(t,'Unblocked: '+x.title); return; }
+  const n=prompt('What is it blocked on?',''); if(n==null) return; x.blocked=true; x.blockNote=n.trim();
+  await commit(t,`Blocked: ${x.title}${n?' ('+n.trim()+')':''}`); };
+window.tcDetail=async(id,xid)=>{ const t=getT(id), x=t&&getX(t,xid); if(!x) return; const v=prompt('Details or runbook for this task:',x.det||''); if(v==null) return;
+  x.det=v.trim(); await commit(t,'Updated details: '+x.title); };
+window.tcDel=async(id,xid)=>{ const t=getT(id), x=t&&getX(t,xid); if(!x) return; if(!confirm('Delete "'+x.title+'"?')) return;
+  t.tc.tasks=t.tc.tasks.filter(y=>y.id!==xid); await commit(t,'Deleted task: '+x.title); };
+window.tcAddForm=(id,k)=>{ const el=document.getElementById('tcadd-'+k); if(!el) return;
+  el.innerHTML=`<div class="tc-add"><input type="text" id="tcnt-${k}" placeholder="New task" onkeydown="if(event.key==='Enter')tcAdd('${id}','${k}')">
+    <select id="tcno-${k}"><option>Team</option><option>Billy</option><option>Lona</option><option>Client</option><option value="External">Other party</option></select>
+    <select id="tcnv-${k}"><option value="internal">Internal only</option><option value="client">Client visible</option></select>
+    <input type="date" id="tcnd-${k}"><button class="btn gold sm" onclick="tcAdd('${id}','${k}')">Add</button></div>`;
+  const i=document.getElementById('tcnt-'+k); if(i) i.focus(); };
+window.tcAdd=async(id,k)=>{ const t=getT(id); if(!t) return; const ti=(document.getElementById('tcnt-'+k)||{}).value||''; if(!ti.trim()) return;
+  t.tc.tasks.push({id:uid(), ms:k, title:ti.trim(), owner:document.getElementById('tcno-'+k).value, vis:document.getElementById('tcnv-'+k).value,
+    due:document.getElementById('tcnd-'+k).value||null, done:false, doneAt:'', blocked:false, blockNote:'', det:''});
+  OPEN[k]=true; await commit(t,'Added task: '+ti.trim()); };
+window.tcRisk=async(id,v)=>{ const t=getT(id); if(!t) return; const old=t.tc.risk||'ok'; t.tc.risk=v; await commit(t,`Status ${RISK_LABEL[old]} → ${RISK_LABEL[v]}`); };
+window.tcAction=async(id,a)=>{
+  const t=getT(id); if(!t) return;
+  if(a==='drawer'){ try{ openTxDrawer(id); }catch(e){} return; }
+  if(a==='edit'){ try{ editTx(id); }catch(e){} return; }
+  if(a==='closed'){ if(!confirm('Mark '+t.addr+' as closed?')) return; t.stage='Closed'; t.milestones.coe='done'; t.tc.msDoneAt.coe=today(); await commit(t,'Marked as closed'); try{ renderAll(); }catch(e){} return; }
+  if(a==='fell'){ const why=prompt('Mark as fell through? Add a short reason:',''); if(why==null) return; t.stage='Cancelled'; t.tc.fellThrough={at:today(),why};
+    await commit(t,'Marked as fell through'+(why?': '+why:'')); CUR=null; render(); try{ renderAll(); }catch(e){} return; }
+  if(a==='reseed'){ if(!confirm('Replace this deal’s checklist with a fresh copy of the playbook? Completed milestones stay completed.')) return;
+    const keepLog=t.tc.log, keepMoney=t.tc.money, keepRisk=t.tc.risk; seed(t); t.tc.log=keepLog.concat(t.tc.log); t.tc.money=keepMoney; t.tc.risk=keepRisk; await commit(t,'Checklist restarted from the playbook'); }
+};
+
+/* ---------- activity ---------- */
+function activityTab(t){
+  const rows=(t.tc.log||[]).map(l=>`<div class="tc-row"><div class="when">${new Date(l.at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</div>
+      <div class="x"><b>${E(l.by||'')}</b> ${E(l.what)}</div></div>`).join('');
+  const older=(t.activity||[]).map(a=>`<div class="tc-row"><div class="when">${E(a.date||a.d||'')}</div><div class="x">${E(a.what||a.text||a.note||JSON.stringify(a))}</div></div>`).join('');
+  const note=`<div class="tc-add" style="padding:12px 16px"><input type="text" id="tcNote" placeholder="Add a note to the log (call with escrow, lender update...)" onkeydown="if(event.key==='Enter')tcNote('${t.id}')"><button class="btn gold sm" onclick="tcNote('${t.id}')">Add note</button></div>`;
+  return `<div class="tc-box tc-log">${note}${rows||'<div class="tc-empty">No activity yet.</div>'}</div>${older?`<div class="tc-box tc-log"><h5 style="margin:0;padding:12px 16px">Earlier deal activity</h5>${older}</div>`:''}`;
+}
+window.tcNote=async id=>{ const t=getT(id); const v=(document.getElementById('tcNote')||{}).value||''; if(!t||!v.trim()) return; await commit(t,'Note: '+v.trim()); };
+
+/* ---------- documents ---------- */
+function docsTab(t){
+  const docs=(t.docs||[]).slice().sort((a,b)=>(b.date||b.uploaded||'').localeCompare(a.date||a.uploaded||''));
+  const rows=docs.map(d=>`<div class="tc-row"><div class="x"><b>${d.url?`<a href="${E(d.url)}" target="_blank" style="color:var(--navy)">${E(d.name||'Document')}</a>`:E(d.name||'Document')}</b>
+      <div>${E(d.cat||'')}${d.store==='local'?' · saved on one device only':''}</div></div></div>`).join('');
+  return `<div class="tc-box tc-side"><h5>Documents on this deal</h5>${rows||'<div class="tc-empty">No documents uploaded yet.</div>'}
+    <div class="tc-row"><button class="tc-mini-btn" onclick="tcAction('${t.id}','drawer')">Upload or manage in the deal file</button></div></div>`;
+}
+
+/* ---------- money ---------- */
+function num(v){ const n=parseFloat(String(v==null?'':v).replace(/[^0-9.\-]/g,'')); return isNaN(n)?0:n; }
+function moneyTab(t){
+  const m=t.tc.money||{}, price=num(m.price!=null?m.price:t.price);
+  const f=(k,def,label,pct)=>`<div>${label}</div><div><input class="tc-in" value="${m[k]!=null?m[k]:def}" onchange="tcMoney('${t.id}','${k}',this.value)">${pct?' %':''}</div>`;
+  if(!isBuy(t)){
+    const lc=num(m.listPct!=null?m.listPct:(t.comm||3)), bc=num(m.buyPct!=null?m.buyPct:2.5);
+    const total=price*(lc+bc)/100 + num(m.closing!=null?m.closing:Math.round(price*0.006)) + num(m.payoff) + num(m.credits) + num(m.hoa) + num(m.other);
+    return `<div class="tc-box"><div class="tc-money">
+      <div><b>Estimated net to the sellers</b></div><div></div>
+      ${f('price',price,'Sale price')}${f('listPct',lc,'Listing commission',1)}${f('buyPct',bc,'Buyer’s agent compensation',1)}
+      ${f('closing',Math.round(price*0.006),'Title, escrow and recording (estimate)')}${f('payoff','0','Mortgage payoff')}
+      ${f('credits','0','Seller credits / repairs')}${f('hoa','0','HOA transfer and disclosure fees')}${f('other','0','Other (prorated taxes, warranty...)')}
+      <div class="tot">Estimated net</div><div class="tot">${money(price-total)}</div></div>
+      <div class="tc-note">An estimate for planning, not the closing statement. Title’s seller settlement statement is the final word.</div></div>`;
+  }
+  const cash=isCash(t), down=num(m.downPct!=null?m.downPct:(cash?100:20)), cc=num(m.closing!=null?m.closing:Math.round(price*0.02));
+  const loan=price*(1-down/100), due=price-loan+cc-num(m.emd)-num(m.credits);
+  return `<div class="tc-box"><div class="tc-money">
+    <div><b>Estimated cash to close</b></div><div></div>
+    ${f('price',price,'Purchase price')}${f('downPct',down,'Down payment',1)}<div>Loan amount</div><div>${money(loan)}</div>
+    ${f('closing',Math.round(price*0.02),'Closing costs and prepaids (estimate)')}${f('emd','0','Earnest money already deposited')}${f('credits','0','Seller credits')}
+    <div class="tot">Estimated cash to close</div><div class="tot">${money(due)}</div></div>
+    <div class="tc-note">An estimate. The lender’s Closing Disclosure is the final number. Always verify wiring instructions by phone.</div></div>`;
+}
+window.tcMoney=async(id,k,v)=>{ const t=getT(id); if(!t) return; t.tc.money=t.tc.money||{}; t.tc.money[k]=v; await commit(t,''); };
+
+/* ---------- client view preview ---------- */
+function portalTab(t){
+  const nk=nowKey(t);
+  const steps=STEPS.filter(s=>msState(t,s.key)!=='na').map(s=>{ const st=msState(t,s.key);
+    return `<li>${st==='done'?'✅':s.key===nk?'➡️':'○'} <b>${E(msName(t,s.key))}</b> <span style="color:var(--ink-faint)">${st==='done'?'done':s.key===nk?'in progress':msTarget(t,s.key)?'around '+fd(msTarget(t,s.key)):''}</span></li>`; }).join('');
+  const mine=t.tc.tasks.filter(x=>x.vis==='client' && msState(t,x.ms)!=='na');
+  const todo=mine.filter(x=>!x.done&&x.owner==='Client'), info=mine.filter(x=>!x.done&&x.owner!=='Client'), done=mine.filter(x=>x.done);
+  const li=a=>a.map(x=>`<li>${E(x.title)}${x.due?' <span style="color:var(--ink-faint)">by '+fd(x.due)+'</span>':''}</li>`).join('');
+  return `<div class="tc-portal"><h3>${E(t.addr)}</h3><div class="tc-sub">This is everything the client sees. Internal tasks stay hidden.</div>
+    <h4 style="margin:16px 0 4px">Where things stand</h4><ul style="list-style:none;padding:0;margin:0">${steps}</ul>
+    <h4 style="margin:16px 0 4px">Your to do list</h4>${todo.length?'<ul>'+li(todo)+'</ul>':'<div class="tc-sub">Nothing for you right now.</div>'}
+    ${info.length?'<h4 style="margin:16px 0 4px">What we’re working on for you</h4><ul>'+li(info)+'</ul>':''}
+    ${done.length?'<h4 style="margin:16px 0 4px">Done</h4><ul>'+li(done)+'</ul>':''}</div>
+    <div class="tc-note">Mark a task "Show to client" on the Tasks tab to put it here.</div>`;
+}
+
+/* ---------- hooks into the host app ---------- */
+function hook(){
+  ensureView();
+  if(typeof window.gotoView==='function' && !window.gotoView.__tc){
+    const orig=window.gotoView;
+    window.gotoView=function(v){ if(v==='closings') ensureView(); const r=orig.apply(this,arguments); if(v==='closings') render(); return r; };
+    window.gotoView.__tc=true;
+    try{ gotoView=window.gotoView; }catch(e){}
+  }
+  // "Coordinator" button inside the existing deal drawer
+  if(typeof window.openTxDrawer==='function' && !window.openTxDrawer.__tc){
+    const o=window.openTxDrawer;
+    window.openTxDrawer=function(id){ const r=o.apply(this,arguments);
+      try{ const t=allTx().find(x=>x.id===id); const h=document.querySelector('#drawerContent .drawer-head');
+        if(t && h && (inContract(t)||t.tc) && !h.querySelector('.tc-open')){
+          const b=document.createElement('button'); b.className='btn gold sm tc-open'; b.style.marginTop='10px';
+          b.textContent='Open in Closing Coordinator'; b.onclick=()=>{ try{ closeDrawer(); }catch(e){} tcOpen(id); }; h.appendChild(b); } }catch(e){}
+      return r; };
+    window.openTxDrawer.__tc=true;
+    try{ openTxDrawer=window.openTxDrawer; }catch(e){}
+  }
+  // keep the list fresh when the rest of the app repaints
+  if(typeof window.renderTx==='function' && !window.renderTx.__tc){
+    const o=window.renderTx;
+    window.renderTx=function(){ const r=o.apply(this,arguments);
+      try{ const v=document.getElementById('view-closings'); if(v&&v.classList.contains('active')&&!CUR) render(); }catch(e){} return r; };
+    window.renderTx.__tc=true;
+    try{ renderTx=window.renderTx; }catch(e){}
+  }
+}
+let tries=0;
+(function wait(){ if(document.getElementById('view-tx') && typeof window.gotoView==='function'){ hook(); return; } if(tries++<100) setTimeout(wait,200); })();
+})();
+</script>
+
 </body>
 </html>
